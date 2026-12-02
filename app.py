@@ -6,8 +6,8 @@ st.set_page_config(page_title="UNO", page_icon="🃏", layout="wide")
 st.markdown("""
     <style>
         .block-container {
-            padding-top: 1.2rem;
-            padding-bottom: 1rem;
+            padding-top: 3.5rem;
+            padding-bottom: 1.5rem;
             padding-left: 2rem;
             padding-right: 2rem;
         }
@@ -29,6 +29,7 @@ st.markdown("""
         }
     </style>
 """, unsafe_allow_html=True)
+
 
 COLORS = ["Piros", "Kék", "Zöld", "Sárga"]
 COLOR_EMOJIS = {"Piros": "🟥", "Kék": "🟦", "Zöld": "🟩", "Sárga": "🟨", "Fekete": "⬛"}
