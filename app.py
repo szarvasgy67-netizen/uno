@@ -1,4 +1,4 @@
-import streamlit as st
+)import streamlit as st
 import random
 
 st.set_page_config(page_title="UNO", page_icon="🃏", layout="wide")
@@ -29,7 +29,6 @@ st.markdown("""
         }
     </style>
 """, unsafe_allow_html=True)
-
 
 COLORS = ["Piros", "Kék", "Zöld", "Sárga"]
 COLOR_EMOJIS = {"Piros": "🟥", "Kék": "🟦", "Zöld": "🟩", "Sárga": "🟨", "Fekete": "⬛"}
@@ -148,23 +147,25 @@ def next_turn(steps=1):
     st.session_state.turn_idx = (st.session_state.turn_idx + steps * st.session_state.direction) % n
 def execute_play(player, card_idx, chosen_color=None):
     hand = st.session_state.hands[player]
-    card = hand.pop(card_idx)
-    cards_played = [card]
+    selected_card = hand.pop(card_idx)
+    cards_played = [selected_card]
     
-    if card in hand:
-        hand.remove(card)
-        cards_played.append(card)
+    # Az összes ugyanolyan értékű/számú lapot egyszerre lerakja (színtől függetlenül)
+    same_value_cards = [c for c in hand if c[1] == selected_card[1]]
+    for c in same_value_cards:
+        hand.remove(c)
+        cards_played.append(c)
     
     count = len(cards_played)
-    st.session_state.top_card = card
-    st.session_state.active_color = chosen_color if card[0] == "Fekete" else card[0]
+    st.session_state.top_card = selected_card
+    st.session_state.active_color = chosen_color if selected_card[0] == "Fekete" else selected_card[0]
     
     is_win = (len(hand) == 0)
 
-    extra_msg = " (Dupla!)" if count == 2 else ""
-    card_label = f"{COLOR_EMOJIS[card[0]]} {card[1]}"
+    extra_msg = f" ({count} db egyszerre!)" if count > 1 else ""
+    card_label = f"{COLOR_EMOJIS[selected_card[0]]} {selected_card[1]}"
     
-    if card[1] == "Megfordítás":
+    if selected_card[1] == "Megfordítás":
         if len(st.session_state.players) == 2:
             next_turn(steps=1 + count)
             add_log(f"{player}: {card_label}{extra_msg} -> Újra ő jön")
@@ -174,25 +175,25 @@ def execute_play(player, card_idx, chosen_color=None):
             next_turn(steps=1)
             add_log(f"{player}: {card_label}{extra_msg} -> Irányváltás")
             
-    elif card[1] == "Kimaradsz":
+    elif selected_card[1] == "Kimaradsz":
         next_turn(steps=1 + count)
         add_log(f"{player}: {card_label}{extra_msg} -> Kimaradás")
         
-    elif card[1] == "+2":
+    elif selected_card[1] == "+2":
         next_turn(steps=1)
         victim = st.session_state.players[st.session_state.turn_idx]
         draw_cards(victim, 2 * count)
         next_turn(steps=1)
         add_log(f"{player}: {card_label}{extra_msg} -> {victim} +{2 * count} lap")
         
-    elif card[1] == "+4":
+    elif selected_card[1] == "+4":
         next_turn(steps=1)
         victim = st.session_state.players[st.session_state.turn_idx]
         draw_cards(victim, 4 * count)
         next_turn(steps=1)
         add_log(f"{player}: {card_label} ({chosen_color}){extra_msg} -> {victim} +{4 * count} lap")
         
-    elif card[1] == "Joker":
+    elif selected_card[1] == "Joker":
         next_turn(steps=1)
         add_log(f"{player}: {card_label}{extra_msg} -> Szín: {chosen_color}")
         
@@ -244,7 +245,7 @@ with st.sidebar:
     * **Joker / +4:** 50 p
     """)
 
-if "players" not in st.session_state:
+if "players" not in st.session_state or "round_num" not in st.session_state:
     init_game(3, reset_scores=True)
 
 # --- FŐ FELÜLET ---
