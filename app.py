@@ -1,80 +1,74 @@
 import streamlit as st
 import random
-import time
 
-st.set_page_config(page_title="Multiplayer UNO", page_icon="🃏", layout="centered")
+st.set_page_config(page_title="UNO - Gépi ellenfelek", page_icon="🃏", layout="centered")
 
 COLORS = ["Piros", "Kék", "Zöld", "Sárga"]
 COLOR_EMOJIS = {"Piros": "🟥", "Kék": "🟦", "Zöld": "🟩", "Sárga": "🟨", "Fekete": "⬛"}
 VALUES = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+2", "Kimaradsz", "Megfordítás"]
 
-# Közös játékállapot minden csatlakozó játékosnak
-@st.cache_resource
-def get_game_state():
-    return {
-        "players": [],          # Játékosnevek listája
-        "hands": {},            # {név: [(szín, érték), ...]}
-        "deck": [],
-        "top_card": None,
-        "active_color": None,   # Joker / +4 után választott szín
-        "turn_idx": 0,
-        "direction": 1,         # 1 = óramutatóval egyező, -1 = fordított
-        "started": False,
-        "winner": None,
-        "log": "Várakozás a játékosokra..."
-    }
-
-state = get_game_state()
-
-def create_deck():
+def create_deck(num_decks=1):
     deck = []
-    for color in COLORS:
-        for val in VALUES:
-            deck.append((color, val))
-            if val != "0":
+    for _ in range(num_decks):
+        for color in COLORS:
+            for val in VALUES:
                 deck.append((color, val))
-    for _ in range(4):
-        deck.append(("Fekete", "Joker"))
-        deck.append(("Fekete", "+4"))
+                if val != "0":
+                    deck.append((color, val))
+        for _ in range(4):
+            deck.append(("Fekete", "Joker"))
+            deck.append(("Fekete", "+4"))
     random.shuffle(deck)
     return deck
 
+def init_game(num_bots):
+    total_players = 1 + num_bots
+    num_decks = 2 if total_players > 4 else 1
+    
+    players = ["Te"] + [f"Gép {i}" for i in range(1, num_bots + 1)]
+    deck = create_deck(num_decks)
+    
+    hands = {p: [deck.pop() for _ in range(7)] for p in players}
+    
+    # Kezdőlap ne legyen akciókártya vagy fekete
+    top = deck.pop()
+    while top[0] == "Fekete" or top[1] in ["+2", "Kimaradsz", "Megfordítás"]:
+        deck.insert(0, top)
+        top = deck.pop()
+        
+    st.session_state.players = players
+    st.session_state.hands = hands
+    st.session_state.deck = deck
+    st.session_state.num_decks = num_decks
+    st.session_state.top_card = top
+    st.session_state.active_color = top[0]
+    st.session_state.turn_idx = 0
+    st.session_state.direction = 1
+    st.session_state.winner = None
+    st.session_state.pending_wild_idx = None
+    st.session_state.logs = [f"Játék elindult ({total_players} fő, {num_decks} pakli). Te kezdesz!"]
+
+def add_log(msg):
+    st.session_state.logs.insert(0, msg)
+    st.session_state.logs = st.session_state.logs[:6]  # Csak az utolsó 6 eseményt tartjuk meg
+
 def draw_cards(player, count=1):
     for _ in range(count):
-        if not state["deck"]:
-            state["deck"] = create_deck()
-        state["hands"][player].append(state["deck"].pop())
+        if not st.session_state.deck:
+            st.session_state.deck = create_deck(st.session_state.num_decks)
+        st.session_state.hands[player].append(st.session_state.deck.pop())
 
 def is_valid_play(card):
     if card[0] == "Fekete":
         return True
-    return card[0] == state["active_color"] or card[1] == state["top_card"][1]
+    return card[0] == st.session_state.active_color or card[1] == st.session_state.top_card[1]
 
 def next_turn(steps=1):
-    n = len(state["players"])
-    state["turn_idx"] = (state["turn_idx"] + steps * state["direction"]) % n
-
-def start_game():
-    state["deck"] = create_deck()
-    state["hands"] = {p: [] for p in state["players"]}
-    for p in state["players"]:
-        draw_cards(p, 7)
-    
-    top = state["deck"].pop()
-    while top[0] == "Fekete" or top[1] in ["+2", "Kimaradsz", "Megfordítás"]:
-        state["deck"].insert(0, top)
-        top = state["deck"].pop()
-        
-    state["top_card"] = top
-    state["active_color"] = top[0]
-    state["turn_idx"] = 0
-    state["direction"] = 1
-    state["started"] = True
-    state["winner"] = None
-    state["log"] = f"A játék elindult! {state['players'][0]} kezd."
+    n = len(st.session_state.players)
+    st.session_state.turn_idx = (st.session_state.turn_idx + steps * st.session_state.direction) % n
 
 def execute_play(player, card_idx, chosen_color=None):
-    hand = state["hands"][player]
+    hand = st.session_state.hands[player]
     card = hand.pop(card_idx)
     cards_played = [card]
     
@@ -84,179 +78,169 @@ def execute_play(player, card_idx, chosen_color=None):
         cards_played.append(card)
     
     count = len(cards_played)
-    state["top_card"] = card
-    state["active_color"] = chosen_color if card[0] == "Fekete" else card[0]
+    st.session_state.top_card = card
+    st.session_state.active_color = chosen_color if card[0] == "Fekete" else card[0]
     
     # Győzelem ellenőrzése
     if len(hand) == 0:
-        state["winner"] = player
-        state["log"] = f"🏆 {player} megnyerte a játékot!"
+        st.session_state.winner = player
+        add_log(f"🏆 {player} megnyerte a játékot!")
         return
 
-    extra_msg = f" (Dupla lap! Mindkettőt lerakta!)" if count == 2 else ""
+    extra_msg = " (Dupla lapot rakott!)" if count == 2 else ""
+    card_label = f"{COLOR_EMOJIS[card[0]]} {card[0]} {card[1]}"
     
-    # Akciókártyák hatása (ha duplán rakta, duplán hat!)
     if card[1] == "Megfordítás":
-        if len(state["players"]) == 2:
-            # 2 főnél a megfordítás olyan, mint a kimaradás
+        if len(st.session_state.players) == 2:
             next_turn(steps=1 + count)
-            state["log"] = f"{player} lerakta: Megfordítás{extra_msg}. Újra ő jön!"
+            add_log(f"{player}: {card_label}{extra_msg} -> Újra ő jön!")
         else:
             if count % 2 == 1:
-                state["direction"] *= -1
+                st.session_state.direction *= -1
             next_turn(steps=1)
-            state["log"] = f"{player} irányt váltott{extra_msg}!"
+            add_log(f"{player}: {card_label}{extra_msg} -> Irányváltás!")
             
     elif card[1] == "Kimaradsz":
         next_turn(steps=1 + count)
-        state["log"] = f"{player} kimaradást rakott{extra_msg}!"
+        add_log(f"{player}: {card_label}{extra_msg} -> Kimaradás!")
         
     elif card[1] == "+2":
         next_turn(steps=1)
-        victim = state["players"][state["turn_idx"]]
+        victim = st.session_state.players[st.session_state.turn_idx]
         draw_cards(victim, 2 * count)
         next_turn(steps=1)
-        state["log"] = f"{player} +2-t rakott{extra_msg}! {victim} húzott {2 * count} lapot és kimarad."
+        add_log(f"{player}: {card_label}{extra_msg} -> {victim} húzott {2 * count} lapot és kimarad!")
         
     elif card[1] == "+4":
         next_turn(steps=1)
-        victim = state["players"][state["turn_idx"]]
+        victim = st.session_state.players[st.session_state.turn_idx]
         draw_cards(victim, 4 * count)
         next_turn(steps=1)
-        state["log"] = f"{player} +4-et rakott (új szín: {chosen_color}){extra_msg}! {victim} húzott {4 * count} lapot."
+        add_log(f"{player}: {card_label} (új szín: {chosen_color}){extra_msg} -> {victim} húzott {4 * count} lapot!")
         
     elif card[1] == "Joker":
         next_turn(steps=1)
-        state["log"] = f"{player} Jokert rakott{extra_msg}! Új szín: {chosen_color}."
+        add_log(f"{player}: {card_label}{extra_msg} -> Új szín: {chosen_color}!")
         
     else:
         next_turn(steps=1)
-        state["log"] = f"{player} lerakta: {card[0]} {card[1]}{extra_msg}."
+        add_log(f"{player}: {card_label}{extra_msg}")
 
-# --- FELÜLET (UI) ---
-st.title("🃏 Multiplayer UNO")
+def process_bot_turns():
+    # Addig lépnek a gépek, amíg újra "Te" kerülsz sorra, vagy valaki nyer
+    while st.session_state.winner is None and st.session_state.players[st.session_state.turn_idx] != "Te":
+        bot = st.session_state.players[st.session_state.turn_idx]
+        hand = st.session_state.hands[bot]
+        
+        playable_indices = [i for i, c in enumerate(hand) if is_valid_play(c)]
+        
+        if playable_indices:
+            chosen_idx = random.choice(playable_indices)
+            chosen_card = hand[chosen_idx]
+            
+            chosen_color = None
+            if chosen_card[0] == "Fekete":
+                # A gép azt a színt választja, amiből a legtöbb van neki
+                color_counts = {c: sum(1 for card in hand if card[0] == c) for c in COLORS}
+                chosen_color = max(color_counts, key=color_counts.get)
+                
+            execute_play(bot, chosen_idx, chosen_color)
+        else:
+            draw_cards(bot, 1)
+            add_log(f"{bot} nem tudott rakni, húzott 1 lapot.")
+            next_turn(steps=1)
 
-# Játékos azonosítása a saját böngészőjében
-if "my_name" not in st.session_state:
-    st.session_state.my_name = ""
-if "pending_wild_idx" not in st.session_state:
-    st.session_state.pending_wild_idx = None
-
-# Oldalsáv: Reset lehetőség
+# --- OLDALSÁV: BEÁLLÍTÁSOK ---
 with st.sidebar:
-    st.header("Beállítások")
-    if st.button("🗑️ Teljes szoba törlése / Új parti"):
-        state.clear()
-        state.update(get_game_state())
-        st.session_state.pending_wild_idx = None
+    st.header("⚙️ Játék beállítások")
+    num_bots = st.slider("Gépi ellenfelek száma", min_value=1, max_value=7, value=3)
+    total_p = num_bots + 1
+    st.caption(f"Összes játékos: **{total_p} fő** ({'2 pakli' if total_p > 4 else '1 pakli'})")
+    
+    if st.button("🔄 Új játék indítása", type="primary", use_container_width=True):
+        init_game(num_bots)
         st.rerun()
 
-# 1. BELÉPÉS A LOBBIBA
-if not st.session_state.my_name:
-    name_input = st.text_input("Add meg a neved a csatlakozáshoz:")
-    if st.button("Csatlakozás"):
-        clean_name = name_input.strip()
-        if clean_name:
-            if not state["started"] and clean_name not in state["players"] and len(state["players"]) < 4:
-                state["players"].append(clean_name)
-                st.session_state.my_name = clean_name
-                st.rerun()
-            elif clean_name in state["players"]:
-                # Visszacsatlakozás ugyanazzal a névvel
-                st.session_state.my_name = clean_name
-                st.rerun()
-            else:
-                st.error("A játék már elindult, vagy megtelt a szoba (max. 4 fő)!")
+# Első indításkor alapértelmezett 3 ellenféllel indul
+if "players" not in st.session_state:
+    init_game(3)
+
+# --- FŐ FELÜLET ---
+st.title("🃏 UNO")
+
+# Játék vége kijelzés
+if st.session_state.winner:
+    if st.session_state.winner == "Te":
+        st.balloons()
+        st.success("🎉 Gratulálok, megnyerted a játékot!")
+    else:
+        st.error(f"💀 {st.session_state.winner} nyert!")
+    if st.button("Még egy kör ugyanezekkel"):
+        init_game(len(st.session_state.players) - 1)
+        st.rerun()
+
+# Játékosok állapota és sorrendje
+dir_text = "➡️ Jobbra (óramutató szerint)" if st.session_state.direction == 1 else "⬅️ Balra (fordított irány)"
+st.caption(f"Kör iránya: **{dir_text}** | Paklik száma: **{st.session_state.num_decks}**")
+
+cols = st.columns(len(st.session_state.players))
+for idx, p in enumerate(st.session_state.players):
+    is_active = (idx == st.session_state.turn_idx) and (st.session_state.winner is None)
+    label = f"🟢 {p}" if is_active else p
+    cols[idx].metric(label, f"{len(st.session_state.hands[p])} lap")
+
+# Asztal közepe
+top = st.session_state.top_card
+act_col = st.session_state.active_color
+st.markdown(f"### Asztalon: {COLOR_EMOJIS[top[0]]} {top[0]} {top[1]}  |  Aktív szín: {COLOR_EMOJIS[act_col]} **{act_col}**")
+
+# Eseménynapló (hogy lásd, mit léptek a gépek)
+with st.expander("📜 Legutóbbi lépések", expanded=True):
+    for log_entry in st.session_state.logs:
+        st.write(f"• {log_entry}")
+
+st.divider()
+
+# Színválasztó felület Joker / +4 esetén
+if st.session_state.winner is None and st.session_state.pending_wild_idx is not None:
+    st.warning("🎨 Válassz színt a kártyádhoz:")
+    c_cols = st.columns(4)
+    for i, col_name in enumerate(COLORS):
+        if c_cols[i].button(f"{COLOR_EMOJIS[col_name]} {col_name}", use_container_width=True):
+            idx_to_play = st.session_state.pending_wild_idx
+            st.session_state.pending_wild_idx = None
+            execute_play("Te", idx_to_play, chosen_color=col_name)
+            process_bot_turns()
+            st.rerun()
+    if st.button("Mégse"):
+        st.session_state.pending_wild_idx = None
+        st.rerun()
     st.stop()
 
-me = st.session_state.my_name
-
-# Automatikusan frissülő játéktér (2 másodpercenként szinkronizál)
-@st.fragment(run_every="2s")
-def game_board():
-    # Váróterem (Lobby)
-    if not state["started"]:
-        st.subheader("Váróterem")
-        st.write(f"Csatlakozott játékosok ({len(state['players'])}/4): **{', '.join(state['players'])}**")
-        st.caption("Küldd el az oldal linkjét a többieknek, hogy csatlakozzanak!")
-        
-        if len(state["players"]) >= 2:
-            if st.button("🚀 Játék indítása", type="primary"):
-                start_game()
-                st.rerun()
-        else:
-            st.info("Legalább 2 játékos kell az indításhoz.")
-        return
-
-    # Játék vége
-    if state["winner"]:
-        st.success(f"🎉 {state['winner']} NYERT!")
-        if st.button("🔄 Visszavágó ugyanazokkal"):
-            start_game()
-            st.rerun()
-        return
-
-    # Aktív játékmenet
-    current_player = state["players"][state["turn_idx"]]
-    is_my_turn = (current_player == me)
-
-    st.info(f"📢 {state['log']}")
-
-    # Játékosok sorrendje és lapszáma
-    dir_icon = "➡️" if state["direction"] == 1 else "⬅️"
-    status_cols = st.columns(len(state["players"]))
-    for idx, p in enumerate(state["players"]):
-        marker = "🟢 " if idx == state["turn_idx"] else ""
-        status_cols[idx].metric(f"{marker}{p}", f"{len(state['hands'][p])} lap")
-    st.caption(f"Kör iránya: {dir_icon}")
-
-    # Asztal közepe
-    top = state["top_card"]
-    act_col = state["active_color"]
-    st.markdown(f"### Asztalon: {COLOR_EMOJIS[top[0]]} {top[0]} {top[1]}  |  Aktív szín: {COLOR_EMOJIS[act_col]} **{act_col}**")
-
-    st.divider()
-
-    # Színválasztó ablak, ha Jokert vagy +4-et választottál
-    if is_my_turn and st.session_state.pending_wild_idx is not None:
-        st.warning("🎨 Válassz színt a kártyádhoz:")
-        c_cols = st.columns(4)
-        for i, col_name in enumerate(COLORS):
-            if c_cols[i].button(f"{COLOR_EMOJIS[col_name]} {col_name}", use_container_width=True):
-                idx_to_play = st.session_state.pending_wild_idx
-                st.session_state.pending_wild_idx = None
-                execute_play(me, idx_to_play, chosen_color=col_name)
-                st.rerun()
-        if st.button("Mégse"):
-            st.session_state.pending_wild_idx = None
-            st.rerun()
-        return
-
-    # Saját kéz megjelenítése
-    st.subheader(f"A te lapjaid ({me}):" + (" — TE JÖSSZ!" if is_my_turn else " — Várj a sorodra..."))
-    my_hand = state["hands"][me]
+# Saját lapok
+if st.session_state.winner is None:
+    st.subheader("A te lapjaid:")
+    my_hand = st.session_state.hands["Te"]
     
-    if my_hand:
-        cols = st.columns(min(len(my_hand), 5))
-        for i, card in enumerate(my_hand):
-            col = cols[i % 5]
-            label = f"{COLOR_EMOJIS[card[0]]} {card[1]}"
-            # Csak akkor kattintható, ha te jössz és szabályos a lap
-            can_play = is_my_turn and is_valid_play(card)
-            if col.button(label, key=f"c_{i}_{card[0]}_{card[1]}", disabled=not can_play, use_container_width=True):
-                if card[0] == "Fekete":
-                    st.session_state.pending_wild_idx = i
-                    st.rerun()
-                else:
-                    execute_play(me, i)
-                    st.rerun()
+    hand_cols = st.columns(min(len(my_hand), 5))
+    for i, card in enumerate(my_hand):
+        col = hand_cols[i % 5]
+        label = f"{COLOR_EMOJIS[card[0]]} {card[1]}"
+        can_play = is_valid_play(card)
+        
+        if col.button(label, key=f"card_{i}_{card[0]}_{card[1]}", disabled=not can_play, use_container_width=True):
+            if card[0] == "Fekete":
+                st.session_state.pending_wild_idx = i
+                st.rerun()
+            else:
+                execute_play("Te", i)
+                process_bot_turns()
+                st.rerun()
 
     st.write("")
-    if is_my_turn:
-        if st.button("📥 Passz / Húzás a pakliból"):
-            draw_cards(me, 1)
-            next_turn(steps=1)
-            state["log"] = f"{me} húzott egy lapot."
-            st.rerun()
-
-game_board()
+    if st.button("📥 Húzás a pakliból (Passz)"):
+        draw_cards("Te", 1)
+        add_log("Te húztál 1 lapot.")
+        next_turn(steps=1)
+        process_bot_turns()
+        st.rerun()
